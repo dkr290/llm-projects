@@ -21,7 +21,7 @@ def get_client_and_model() -> tuple[OpenAI, str, str]:
         model = get_deepseek_model()
         return client, model, provider
     if provider == "lmstudio":
-        client = OpenAI(api_key=lmstudio_api_key(), base_url="http://localhost:1234/v1")
+        client = OpenAI(api_key=lmstudio_api_key(), base_url="http://192.168.1.155:1234/v1")
         model = lmstudio_model()
         return client, model, provider
 

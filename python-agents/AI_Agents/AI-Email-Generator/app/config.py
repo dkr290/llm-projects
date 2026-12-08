@@ -41,7 +41,9 @@ def get_deepseek_model() -> str:
 def lmstudio_api_key() -> str:
     api_key = os.getenv("LMSTUDIO_API_KEY")
     if not api_key:
-        return ""
+        # LM Studio runs locally and doesn't require auth, but the OpenAI SDK
+        # raises "Missing credentials" if the key is empty/absent. Use a dummy key.
+        return "lm-studio-local"
     return api_key
 
 
