@@ -1,0 +1,67 @@
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+!.env.template
+*.pem
+*.key
+
+# Python-generated files
+__pycache__/
+*.py[codz]
+*$py.class
+*.so
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Distribution / packaging
+build/
+dist/
+wheels/
+.eggs/
+*.egg-info/
+*.egg
+*.whl
+MANIFEST
+
+# Testing, linting & type-checking caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pytype/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+*.cover
+.hypothesis/
+
+# Jupyter notebooks
+.ipynb_checkpoints/
+
+# Logs, local databases & runtime artifacts
+*.log
+logs/
+*.db
+*.sqlite
+*.sqlite3
+.gradio/
+flagged/
+.crewai/
+
+# IDE & editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS-generated files
+.DS_Store
+Thumbs.db
