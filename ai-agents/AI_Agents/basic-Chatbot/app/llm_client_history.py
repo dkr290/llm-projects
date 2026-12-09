@@ -8,6 +8,7 @@ from app.config import (
     lmstudio_model,
 )
 from openai import OpenAI
+from openai.types.responses import EasyInputMessageParam, ResponseInputParam
 
 
 def get_client_and_model() -> tuple[OpenAI, str, str]:
@@ -30,32 +31,41 @@ def get_client_and_model() -> tuple[OpenAI, str, str]:
     )
 
 
-def call_llm(prompt: str) -> str:
+def call_llm_with_history(prompt: str, history: list[dict[str, str]] | None = None) -> str:
     client, model, provider = get_client_and_model()
     print(f"Using: {provider}")
     print(f"Model: {model}")
+
+    messages: ResponseInputParam = [
+        EasyInputMessageParam(
+            role="system",
+            content="You are a helpful assistant that can answer questions and help with tasks",
+        )
+    ]
+
+    if history:
+        for message in history:
+            role = message["role"]
+            content = message["content"]
+            if role == "user":
+                messages.append(EasyInputMessageParam(role="user", content=content))
+            elif role == "assistant":
+                messages.append(EasyInputMessageParam(role="assistant", content=content))
+            elif role == "system":
+                messages.append(EasyInputMessageParam(role="system", content=content))
+            elif role == "developer":
+                messages.append(EasyInputMessageParam(role="developer", content=content))
+
+    messages.append(
+        EasyInputMessageParam(
+            role="user",
+            content=prompt,
+        )
+    )
+
     response = client.responses.create(
         model=model,
-        input=[
-            {
-                "role": "system",
-                "content": [
-                    {
-                        "type": "input_text",
-                        "text": "You are a helpful AI research assistant",
-                    },
-                ],
-            },
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "input_text",
-                        "text": prompt,
-                    },
-                ],
-            },
-        ],
+        input=messages,
     )
     print("\n=== Token Usage ===")
     if response.usage:
@@ -63,4 +73,10 @@ def call_llm(prompt: str) -> str:
         print(f"Output tokens: {response.usage.output_tokens}")
         print(f"Total tokens: {response.usage.total_tokens}")
 
-    return response.output_text
+    assistant_reply = response.output_text
+
+    if history is not None:
+        history.append({"role": "user", "content": prompt})
+        history.append({"role": "assistant", "content": assistant_reply})
+
+    return assistant_reply

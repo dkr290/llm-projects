@@ -42,4 +42,4 @@ dev = [
     "ruff>=0.17.6",
 ]
 [tool.ty.environment]
-extra-paths = ["Research-Assistent","AI-Email-Generator"]
+extra-paths = ["Research-Assistent", "AI-Email-Generator", "basic-Chatbot"]
