@@ -48,6 +48,9 @@ coverage.xml
 # Logs, local databases & runtime artifacts
 *.log
 logs/
+
+# Generated Deep-Research reports
+Deep-Research/output/
 *.db
 *.sqlite
 *.sqlite3
