@@ -51,5 +51,6 @@ extra-paths = [
     "Output-Formatter",
     "Messenger",
     "emailObject",
-    "Deep-Research"
+    "Deep-Research",
+    "Deep-Research-gradio"
 ]
