@@ -52,5 +52,7 @@ extra-paths = [
     "Messenger",
     "emailObject",
     "Deep-Research",
-    "Deep-Research-gradio"
+    "Deep-Research-gradio",
+    "first-agent",
+
 ]
