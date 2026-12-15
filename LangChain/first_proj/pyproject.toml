@@ -1,0 +1,23 @@
+[project]
+name = "first-proj"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "dani@yahoo.com", email = "dani@yahoo.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "langchain",
+    "dotenv",
+    "langchain_openai",
+    "langchain_core",
+    "pydantic"
+]
+
+[project.scripts]
+first-proj = "first_proj:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
