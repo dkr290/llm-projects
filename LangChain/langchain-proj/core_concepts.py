@@ -1,9 +1,7 @@
-from langsmith import NOT_GIVEN
-from langsmith.sandbox import git_mount
-import profile
 import json
 
 import httpx2
+from langchain.chat_models import init_chat_model
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
@@ -121,7 +119,10 @@ def example_demo_chain():
         model=get_openai_model(),
         api_key=get_openai_api_key(),
         http_client=httpx2.Client(verify=False),
-        temperature=0.7
+        temperature=0.7,
+        max_tokens=1500,
+        timeout=60,
+        max_retries=3
     )
     output = StrOutputParser()
     chain = prompt | model | output
@@ -130,7 +131,16 @@ def example_demo_chain():
     result = chain.invoke(given_inputs)
     print(f"Tagline: {result}")
 
+def new_way():
 
+   model = init_chat_model(
+        model=get_openai_model(),
+        api_key=get_openai_api_key(),
+        http_client=httpx2.Client(verify=False),
+        temperature=0.7,
+
+
+   )
 
 if __name__ == "__main__":
     #demo_basic_chain()
