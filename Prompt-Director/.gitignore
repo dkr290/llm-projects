@@ -1,0 +1,22 @@
+# Environment & local app data
+.env
+.env.*
+.prompt-director/
+
+# Python virtual environments & build artifacts
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS files
+.DS_Store
+Thumbs.db
