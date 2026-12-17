@@ -100,9 +100,9 @@ def demo_schema_inspection():
 
     #Schema inspection - get the input and output schema of the chain
     print("Input schema:")
-    print(json.dumps(chain.input_schema.model_json_schema(), indent=2))
+    print(json.dumps(chain.get_input_jsonschema(), indent=2))
     print("Output schema:")
-    print(json.dumps(chain.output_schema.model_json_schema(), indent=2))
+    print(json.dumps(chain.get_input_jsonschema(), indent=2))
 
 def example_demo_chain():
     """
