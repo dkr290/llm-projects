@@ -22,6 +22,11 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--host", default=CONFIG.server_host, help="Server host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=CONFIG.server_port, help="Server port (default: 7860)")
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not automatically open the UI in the default web browser.",
+    )
     return parser.parse_args()
 
 
@@ -32,6 +37,7 @@ def main() -> None:
         server_name=args.host,
         server_port=args.port,
         theme=gr.themes.Soft(),
+        inbrowser=not args.no_browser,
     )
 
 

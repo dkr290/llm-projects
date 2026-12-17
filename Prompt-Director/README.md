@@ -24,6 +24,26 @@ Presets are plain `.md` (or `.txt`) files — there are no hardcoded built-in pr
 - **Load any existing folder:** Pass `--prompts-dir /any/path`, set `PROMPT_DIRECTOR_PROMPTS_DIR`, or change **Presets Folder** in the UI and click **Reload Folder**. All `.md`/`.txt` files are discovered recursively at any depth (skipping hidden files, `README.md`, `CAMERA-GUIDE.md`, and `LICENSE*`).
 - **Default presets folder:** If no `--prompts-dir` is given, presets are saved to `.prompt-director/presets/`.
 
+## Building a Standalone Binary / Windows `.exe` (PyInstaller)
+
+You can compile `Prompt-Director` into a standalone executable that runs without installing Python or `uv` on the target machine:
+
+```bash
+uv run python scripts/build_binary.py
+```
+
+- **Output (default `--onedir`, recommended for fast startup):**
+  - Windows: `dist/prompt-director/prompt-director.exe`
+  - Linux / macOS: `dist/prompt-director/prompt-director`
+- **Single-file executable (optional, slower startup):**
+  ```bash
+  uv run python scripts/build_binary.py --onefile
+  ```
+- **Platform notes:**
+  - PyInstaller builds for the OS it runs on. Run the command on Windows (or Windows on ARM) to produce `prompt-director.exe`.
+  - On **Windows on ARM**, an x64 `.exe` runs automatically via Prism emulation (and has full wheel compatibility for `pillow`/`numpy`/`pandas`).
+  - Double-clicking the binary launches the local server and opens your browser automatically (pass `--no-browser` to disable auto-open).
+
 ## Project Structure
 
 - `src/prompt_director/storage.py` — SQLite-backed **Projects → Conversations → Versions** history store (plus deduplicated image storage so saved conversations keep their reference images across restarts).
