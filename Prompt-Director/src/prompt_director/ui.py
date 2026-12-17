@@ -14,20 +14,29 @@ from prompt_director.chain import (
 )
 from prompt_director.config import CONFIG
 from prompt_director.prompt_loader import (
+    GUIDE_GLOBAL,
     MODE_AUTO,
     TASK_MODES,
+    GuideDocument,
     PromptPreset,
+    delete_guide_markdown,
+    delete_preset_markdown,
+    find_guide_for_preset,
     format_preset_label,
+    load_guides_from_dir,
     load_prompts_from_dir,
+    parse_prompt_markdown,
     resolve_effective_mode,
     resolve_presets_dir,
+    save_guide_markdown,
     save_preset_markdown,
+    slugify_markdown_filename,
 )
 from prompt_director.storage import ConversationRecord, HistoryStore, PromptVersion
 
 _EMPTY_CAMERA_GUIDE = (
-    "No `CAMERA-GUIDE.md` found in the active prompts folder. "
-    "Point **Prompts Folder** to a directory containing `CAMERA-GUIDE.md` and click **Reload Prompts**."
+    "No camera or reference guides saved yet. "
+    "Open **Upload / Save Guide (.md)** above to upload a `.md`/`.txt` guide for any preset (e.g. LTX, Qwen Image, FLUX) or globally."
 )
 
 
@@ -102,95 +111,131 @@ def _resolve_model_id(base_url: str, api_key: str, llm_model: str) -> tuple[str 
     return discovered[0], None
 
 
+def _guide_preset_choices(presets_map: dict[str, PromptPreset]) -> list[str]:
+    return [GUIDE_GLOBAL, *presets_map.keys()]
+
+
+def _format_guide_choice(doc: GuideDocument) -> tuple[str, str]:
+    suffix = "Global" if doc.preset == GUIDE_GLOBAL else doc.preset
+    return (f"{doc.label}  [{suffix}]", doc.label)
+
+
+def _guide_dropdown_choices(guides_map: dict[str, GuideDocument]) -> list[tuple[str, str]]:
+    return [_format_guide_choice(doc) for doc in guides_map.values()]
+
+
 def _on_preset_change(
     preset_name: str | None,
     presets_map: dict[str, PromptPreset],
-) -> tuple[str, str, str]:
+    guides_map: dict[str, GuideDocument],
+) -> tuple[str, str, str, str, gr.Dropdown, str, str, str, str, str, str]:
+    matched_guide_key = find_guide_for_preset(guides_map, preset_name)
+    matched_guide = guides_map.get(matched_guide_key) if matched_guide_key else None
+    guide_dropdown_upd = gr.Dropdown(value=matched_guide_key)
+    guide_md = matched_guide.content if matched_guide else _EMPTY_CAMERA_GUIDE
+    guide_name_val = matched_guide.label if matched_guide else ""
+    guide_preset_val = matched_guide.preset if matched_guide else (preset_name or GUIDE_GLOBAL)
+    guide_file_val = matched_guide.path.name if matched_guide else ""
+    guide_editor_val = matched_guide.content if matched_guide else ""
+
     if not preset_name:
-        return "", "", "No preset selected — paste or upload a system prompt below and click **Save as Preset (.md)**."
+        return (
+            "",
+            "",
+            "",
+            "Auto",
+            guide_dropdown_upd,
+            guide_md,
+            guide_name_val,
+            guide_preset_val,
+            guide_file_val,
+            guide_editor_val,
+            "No preset selected — paste or upload a system prompt below and click **Save as Preset (.md)**.",
+        )
     preset = presets_map.get(preset_name)
     if not preset:
-        return "", "", f"Preset `{preset_name}` not found."
+        return (
+            "",
+            "",
+            "",
+            "Auto",
+            guide_dropdown_upd,
+            guide_md,
+            guide_name_val,
+            guide_preset_val,
+            guide_file_val,
+            guide_editor_val,
+            f"Preset `{preset_name}` not found.",
+        )
+    suggested_file = (
+        preset.path.name
+        if preset.path.stem.lower() != "system_prompt"
+        else slugify_markdown_filename(preset.label)
+    )
     return (
         preset.content,
-        preset.path.stem,
+        preset.label,
+        suggested_file,
+        preset.kind,
+        guide_dropdown_upd,
+        guide_md,
+        guide_name_val,
+        guide_preset_val,
+        guide_file_val,
+        guide_editor_val,
         f"Loaded preset **{preset.label}** ({preset.kind}) from `{preset.path}`.",
     )
 
 
-def _reload_prompts_dir(
-    prompts_dir_text: str,
-    current_preset: str | None,
-) -> tuple[dict[str, PromptPreset], gr.Dropdown, str, str, str, str]:
-    path = Path(prompts_dir_text.strip()).expanduser().resolve() if prompts_dir_text.strip() else None
-    if path is None:
-        return {}, gr.Dropdown(choices=[], value=None), "", "", _EMPTY_CAMERA_GUIDE, "Enter a presets folder path."
-
-    presets_map, camera_guide = load_prompts_from_dir(path)
-    choices = list(presets_map.keys())
-    selected = current_preset if (current_preset and current_preset in presets_map) else (choices[0] if choices else None)
-    prompt_text = presets_map[selected].content if selected else ""
-    preset_name_text = presets_map[selected].path.stem if selected else ""
-    guide_md = camera_guide or _EMPTY_CAMERA_GUIDE
-
-    if choices:
-        status = f"Loaded **{len(choices)}** Markdown preset(s) from `{path}`."
-    else:
-        status = (
-            f"No `.md`/`.txt` presets found in `{path}` yet. "
-            "Paste or upload a system prompt below and click **Save as Preset (.md)**."
-        )
-
-    return (
-        presets_map,
-        gr.Dropdown(choices=choices, value=selected),
-        prompt_text,
-        preset_name_text,
-        guide_md,
-        status,
-    )
+def _on_guide_select(
+    guide_key: str | None,
+    guides_map: dict[str, GuideDocument],
+) -> tuple[str, str, str, str, str]:
+    if not guide_key or guide_key not in guides_map:
+        return _EMPTY_CAMERA_GUIDE, "", GUIDE_GLOBAL, "", ""
+    doc = guides_map[guide_key]
+    return doc.content, doc.label, doc.preset, doc.path.name, doc.content
 
 
-def _upload_custom_system_prompt(file_path: str | None) -> tuple[str, str, str]:
+def _on_upload_guide(file_path: str | None) -> tuple[str, str, str, str, str]:
     if not file_path:
-        return gr.skip(), gr.skip(), "No system prompt file selected."
+        return gr.skip(), gr.skip(), gr.skip(), gr.skip(), "No guide file selected."
     src = Path(file_path)
     try:
-        content = src.read_text(encoding="utf-8").strip()
+        raw = src.read_text(encoding="utf-8")
     except Exception as exc:
-        return gr.skip(), gr.skip(), f"Failed to read system prompt file: {exc}"
+        return gr.skip(), gr.skip(), gr.skip(), gr.skip(), f"Failed to read guide file: {exc}"
+    meta, body = parse_prompt_markdown(raw)
+    name = meta.get("name", "").strip() or format_preset_label(src)
     return (
-        content,
-        src.stem,
-        f"Loaded `{src.name}` into editor. Click **Save as Preset (.md)** to save it to your presets folder.",
+        body,
+        body,
+        name,
+        src.name,
+        f"Loaded `{src.name}`. Pick a **Linked Preset** (or Global) and click **Save Guide (.md)**.",
     )
 
 
-def _save_preset_file(
-    prompts_dir_text: str,
-    preset_name: str,
-    system_prompt: str,
-) -> tuple[dict[str, PromptPreset], gr.Dropdown, str, str]:
-    if not prompts_dir_text.strip():
-        return gr.skip(), gr.skip(), gr.skip(), "Set a **Presets Folder** path before saving."
-    if not preset_name.strip():
-        return gr.skip(), gr.skip(), gr.skip(), "Enter a name in **Preset Name** before saving."
-
-    target_dir = Path(prompts_dir_text.strip()).expanduser().resolve()
+def _upload_custom_system_prompt(file_path: str | None) -> tuple[str, str, str, str, str]:
+    if not file_path:
+        return gr.skip(), gr.skip(), gr.skip(), gr.skip(), "No system prompt file selected."
+    src = Path(file_path)
     try:
-        saved_path = save_preset_markdown(target_dir, preset_name, system_prompt)
+        raw_text = src.read_text(encoding="utf-8")
     except Exception as exc:
-        return gr.skip(), gr.skip(), gr.skip(), f"Could not save preset: {exc}"
+        return gr.skip(), gr.skip(), gr.skip(), gr.skip(), f"Failed to read system prompt file: {exc}"
 
-    presets_map, camera_guide = load_prompts_from_dir(target_dir)
-    choices = list(presets_map.keys())
-    saved_label = format_preset_label(saved_path, target_dir)
-    selected = saved_label if saved_label in presets_map else (choices[0] if choices else None)
+    meta, body = parse_prompt_markdown(raw_text)
+    display_name = meta.get("name", "").strip() or format_preset_label(src)
+    kind_val = meta.get("kind", "").strip().lower()
+    if kind_val not in {"image", "video"}:
+        kind_val = "Auto"
     return (
-        presets_map,
-        gr.Dropdown(choices=choices, value=selected),
-        camera_guide or _EMPTY_CAMERA_GUIDE,
-        f"Saved preset to `{saved_path}`.",
+        body,
+        display_name,
+        src.name,
+        kind_val,
+        f"Loaded `{src.name}` into editor. Edit **Preset Name** or **Markdown Filename** and click **Save as Preset (.md)**.",
     )
 
 
@@ -224,12 +269,203 @@ def create_app(prompts_dir: str | None = None, data_dir: str | None = None) -> g
         prompts_dir if prompts_dir is not None else CONFIG.prompts_dir,
         fallback_data_dir=resolved_data_dir,
     )
-    initial_presets, initial_camera_guide = load_prompts_from_dir(active_presets_dir)
+    initial_presets, _ = load_prompts_from_dir(active_presets_dir)
+    initial_guides = load_guides_from_dir(active_presets_dir)
     preset_choices = list(initial_presets.keys())
     initial_preset = preset_choices[0] if preset_choices else None
     initial_system_prompt = initial_presets[initial_preset].content if initial_preset else ""
-    initial_preset_stem = initial_presets[initial_preset].path.stem if initial_preset else ""
-    initial_dir_str = str(active_presets_dir)
+    initial_preset_label = initial_presets[initial_preset].label if initial_preset else ""
+    initial_preset_filename = (
+        (
+            initial_presets[initial_preset].path.name
+            if initial_presets[initial_preset].path.stem.lower() != "system_prompt"
+            else slugify_markdown_filename(initial_presets[initial_preset].label)
+        )
+        if initial_preset
+        else ""
+    )
+    initial_preset_kind = initial_presets[initial_preset].kind if initial_preset else "Auto"
+
+    initial_guide_key = find_guide_for_preset(initial_guides, initial_preset)
+    initial_guide_doc = initial_guides.get(initial_guide_key) if initial_guide_key else None
+    initial_guide_choices = _guide_dropdown_choices(initial_guides)
+    initial_guide_preset_choices = _guide_preset_choices(initial_presets)
+
+    def on_save_preset(
+        preset_name: str,
+        custom_filename: str,
+        preset_kind: str,
+        system_prompt: str,
+    ) -> tuple[dict[str, PromptPreset], gr.Dropdown, str, gr.Dropdown, str]:
+        if not preset_name.strip():
+            return gr.skip(), gr.skip(), gr.skip(), gr.skip(), "Enter a **Preset Name** before saving."
+        try:
+            saved_path, saved_label = save_preset_markdown(
+                directory=active_presets_dir,
+                preset_name=preset_name,
+                content=system_prompt,
+                custom_filename=custom_filename,
+                kind=preset_kind,
+            )
+        except Exception as exc:
+            return gr.skip(), gr.skip(), gr.skip(), gr.skip(), f"Could not save preset: {exc}"
+
+        presets_map, _ = load_prompts_from_dir(active_presets_dir)
+        choices = list(presets_map.keys())
+        selected = saved_label if saved_label in presets_map else (choices[0] if choices else None)
+        return (
+            presets_map,
+            gr.Dropdown(choices=choices, value=selected),
+            saved_path.name,
+            gr.Dropdown(choices=_guide_preset_choices(presets_map)),
+            f"Saved preset **{saved_label}** to `{saved_path}`.",
+        )
+
+    def on_delete_preset(
+        preset_name: str | None,
+        presets_map: dict[str, PromptPreset],
+    ) -> tuple[dict[str, PromptPreset], gr.Dropdown, str, str, str, str, gr.Dropdown, str]:
+        if not preset_name or preset_name not in presets_map:
+            return (
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                "No preset selected to delete.",
+            )
+
+        target = presets_map[preset_name]
+        try:
+            delete_preset_markdown(target.path, active_presets_dir)
+        except Exception as exc:
+            return (
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                f"Could not delete preset: {exc}",
+            )
+
+        updated_map, _ = load_prompts_from_dir(active_presets_dir)
+        choices = list(updated_map.keys())
+        next_selected = choices[0] if choices else None
+        if next_selected:
+            next_preset = updated_map[next_selected]
+            next_content = next_preset.content
+            next_label = next_preset.label
+            next_file = (
+                next_preset.path.name
+                if next_preset.path.stem.lower() != "system_prompt"
+                else slugify_markdown_filename(next_preset.label)
+            )
+            next_kind = next_preset.kind
+        else:
+            next_content, next_label, next_file, next_kind = "", "", "", "Auto"
+
+        return (
+            updated_map,
+            gr.Dropdown(choices=choices, value=next_selected),
+            next_content,
+            next_label,
+            next_file,
+            next_kind,
+            gr.Dropdown(choices=_guide_preset_choices(updated_map)),
+            f"Deleted preset **{preset_name}** (`{target.path.name}`).",
+        )
+
+    def on_save_guide(
+        guide_name: str,
+        linked_preset: str,
+        custom_filename: str,
+        guide_content: str,
+    ) -> tuple[dict[str, GuideDocument], gr.Dropdown, str, str, str]:
+        if not guide_name.strip():
+            return gr.skip(), gr.skip(), gr.skip(), gr.skip(), "Enter a **Guide Name** before saving."
+        try:
+            saved_path, saved_label = save_guide_markdown(
+                presets_dir=active_presets_dir,
+                guide_name=guide_name,
+                content=guide_content,
+                linked_preset=linked_preset or GUIDE_GLOBAL,
+                custom_filename=custom_filename,
+            )
+        except Exception as exc:
+            return gr.skip(), gr.skip(), gr.skip(), gr.skip(), f"Could not save guide: {exc}"
+
+        updated_guides = load_guides_from_dir(active_presets_dir)
+        choices = _guide_dropdown_choices(updated_guides)
+        selected = saved_label if saved_label in updated_guides else (next(iter(updated_guides), None))
+        rendered = updated_guides[selected].content if selected else _EMPTY_CAMERA_GUIDE
+        return (
+            updated_guides,
+            gr.Dropdown(choices=choices, value=selected),
+            saved_path.name,
+            rendered,
+            f"Saved guide **{saved_label}** ({linked_preset or GUIDE_GLOBAL}) to `{saved_path}`.",
+        )
+
+    def on_delete_guide(
+        guide_key: str | None,
+        guides_map: dict[str, GuideDocument],
+    ) -> tuple[dict[str, GuideDocument], gr.Dropdown, str, str, str, str, str, str]:
+        if not guide_key or guide_key not in guides_map:
+            return (
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                "No guide selected to delete.",
+            )
+
+        target = guides_map[guide_key]
+        try:
+            delete_guide_markdown(target.path, active_presets_dir)
+        except Exception as exc:
+            return (
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                gr.skip(),
+                f"Could not delete guide: {exc}",
+            )
+
+        updated_guides = load_guides_from_dir(active_presets_dir)
+        choices = _guide_dropdown_choices(updated_guides)
+        next_key = next(iter(updated_guides), None)
+        if next_key:
+            next_doc = updated_guides[next_key]
+            return (
+                updated_guides,
+                gr.Dropdown(choices=choices, value=next_key),
+                next_doc.content,
+                next_doc.label,
+                next_doc.preset,
+                next_doc.path.name,
+                next_doc.content,
+                f"Deleted guide **{guide_key}** (`{target.path.name}`).",
+            )
+        return (
+            updated_guides,
+            gr.Dropdown(choices=[], value=None),
+            _EMPTY_CAMERA_GUIDE,
+            "",
+            GUIDE_GLOBAL,
+            "",
+            "",
+            f"Deleted guide **{guide_key}** (`{target.path.name}`).",
+        )
 
     def on_project_change(project_id: str) -> tuple[gr.Radio, str | None, str]:
         choices = _conversation_choices(store, project_id)
@@ -699,6 +935,7 @@ def create_app(prompts_dir: str | None = None, data_dir: str | None = None) -> g
 
     with gr.Blocks(title="Prompt Director") as demo:
         presets_state = gr.State(value=initial_presets)
+        guides_state = gr.State(value=initial_guides)
         messages_state = gr.State(value=[])
         versions_state = gr.State(value=[])
         active_conv_state = gr.State(value=None)
@@ -804,29 +1041,33 @@ def create_app(prompts_dir: str | None = None, data_dir: str | None = None) -> g
                             )
                             with gr.Row():
                                 save_preset_name_input = gr.Textbox(
-                                    label="Preset Name",
-                                    value=initial_preset_stem,
-                                    placeholder="e.g. qwen-edit-2.1 or ltx-director",
+                                    label="Preset Name (shown in dropdown)",
+                                    value=initial_preset_label,
+                                    placeholder="e.g. Qwen Edit 2.1",
                                     scale=3,
                                 )
-                                save_preset_btn = gr.Button("Save as Preset (.md)", variant="primary", scale=2)
-                                reset_prompt_btn = gr.Button("Reset", scale=1)
+                                save_preset_file_input = gr.Textbox(
+                                    label="Markdown Filename (optional)",
+                                    value=initial_preset_filename,
+                                    placeholder="e.g. qwen-edit-2.1.md",
+                                    scale=3,
+                                )
+                                save_preset_kind_input = gr.Dropdown(
+                                    label="Kind",
+                                    choices=["Auto", "image", "video"],
+                                    value=initial_preset_kind,
+                                    scale=1,
+                                )
+                            with gr.Row():
+                                save_preset_btn = gr.Button("Save as Preset (.md)", variant="primary", scale=3)
+                                reset_prompt_btn = gr.Button("Reset to File", scale=1)
+                                delete_preset_btn = gr.Button("Delete Preset", variant="stop", scale=1)
                             custom_prompt_upload = gr.File(
                                 label="Upload System Prompt File (.md / .txt)",
                                 file_count="single",
                                 file_types=[".md", ".txt"],
                                 type="filepath",
                             )
-
-                        with gr.Accordion("Presets Folder", open=False):
-                            with gr.Row():
-                                prompts_dir_input = gr.Textbox(
-                                    label="Presets Folder (scans any .md / .txt files recursively)",
-                                    value=initial_dir_str,
-                                    placeholder="/path/to/your/system-prompts",
-                                    scale=4,
-                                )
-                                reload_prompts_btn = gr.Button("Reload Folder", scale=1)
 
                         with gr.Accordion("Connection & LLM Settings (LM Studio / OpenAI-compatible)", open=False):
                             base_url_input = gr.Textbox(
@@ -874,7 +1115,7 @@ def create_app(prompts_dir: str | None = None, data_dir: str | None = None) -> g
                         initial_source_msg = (
                             f"Loaded **{len(preset_choices)}** Markdown preset(s) from `{active_presets_dir}`."
                             if preset_choices
-                            else f"No presets in `{active_presets_dir}` yet — paste/upload a system prompt and click **Save as Preset (.md)**, or point **Presets Folder** to an existing directory."
+                            else f"No presets in `{active_presets_dir}` yet — paste/upload a system prompt and click **Save as Preset (.md)**."
                         )
                         status_box = gr.Markdown(
                             value=(
@@ -884,9 +1125,59 @@ def create_app(prompts_dir: str | None = None, data_dir: str | None = None) -> g
                         with gr.Accordion("Revision History", open=False):
                             history_markdown = gr.Markdown(value=_format_history_markdown([]))
 
-            with gr.Tab("Camera Guide"):
+            with gr.Tab("Camera & Reference Guides"):
+                with gr.Row():
+                    guide_dropdown = gr.Dropdown(
+                        label="Active Guide (auto-switches when you select a linked preset)",
+                        choices=initial_guide_choices,
+                        value=initial_guide_key,
+                        interactive=True,
+                        scale=4,
+                    )
+                guide_status = gr.Markdown(
+                    value=(
+                        f"Loaded **{len(initial_guides)}** guide(s). Guides are stored as Markdown files in `{active_presets_dir / 'guides'}`."
+                    )
+                )
+                with gr.Accordion("Upload / Save / Delete Guide (.md)", open=not bool(initial_guides)):
+                    guide_upload = gr.File(
+                        label="Upload Guide File (.md / .txt)",
+                        file_count="single",
+                        file_types=[".md", ".txt"],
+                        type="filepath",
+                    )
+                    with gr.Row():
+                        guide_name_input = gr.Textbox(
+                            label="Guide Name",
+                            value=initial_guide_doc.label if initial_guide_doc else "",
+                            placeholder="e.g. Qwen Portrait Camera & Lighting Guide",
+                            scale=3,
+                        )
+                        guide_linked_preset_dropdown = gr.Dropdown(
+                            label="Linked Preset",
+                            choices=initial_guide_preset_choices,
+                            value=initial_guide_doc.preset if initial_guide_doc else GUIDE_GLOBAL,
+                            allow_custom_value=True,
+                            scale=2,
+                        )
+                        guide_file_input = gr.Textbox(
+                            label="Markdown Filename (optional)",
+                            value=initial_guide_doc.path.name if initial_guide_doc else "",
+                            placeholder="e.g. qwen-camera-guide.md",
+                            scale=2,
+                        )
+                    guide_editor_input = gr.Textbox(
+                        label="Guide Markdown Content",
+                        value=initial_guide_doc.content if initial_guide_doc else "",
+                        placeholder="Upload a .md/.txt file above or write Markdown notes here...",
+                        lines=10,
+                    )
+                    with gr.Row():
+                        save_guide_btn = gr.Button("Save Guide (.md)", variant="primary", scale=3)
+                        delete_guide_btn = gr.Button("Delete Guide", variant="stop", scale=1)
+
                 camera_guide_markdown = gr.Markdown(
-                    value=initial_camera_guide or _EMPTY_CAMERA_GUIDE
+                    value=initial_guide_doc.content if initial_guide_doc else _EMPTY_CAMERA_GUIDE
                 )
 
         # Sidebar events (Projects & Conversations)
@@ -978,39 +1269,139 @@ def create_app(prompts_dir: str | None = None, data_dir: str | None = None) -> g
 
         preset_dropdown.change(
             fn=_on_preset_change,
-            inputs=[preset_dropdown, presets_state],
-            outputs=[system_prompt_input, save_preset_name_input, status_box],
+            inputs=[preset_dropdown, presets_state, guides_state],
+            outputs=[
+                system_prompt_input,
+                save_preset_name_input,
+                save_preset_file_input,
+                save_preset_kind_input,
+                guide_dropdown,
+                camera_guide_markdown,
+                guide_name_input,
+                guide_linked_preset_dropdown,
+                guide_file_input,
+                guide_editor_input,
+                status_box,
+            ],
         )
 
         reset_prompt_btn.click(
             fn=_on_preset_change,
-            inputs=[preset_dropdown, presets_state],
-            outputs=[system_prompt_input, save_preset_name_input, status_box],
+            inputs=[preset_dropdown, presets_state, guides_state],
+            outputs=[
+                system_prompt_input,
+                save_preset_name_input,
+                save_preset_file_input,
+                save_preset_kind_input,
+                guide_dropdown,
+                camera_guide_markdown,
+                guide_name_input,
+                guide_linked_preset_dropdown,
+                guide_file_input,
+                guide_editor_input,
+                status_box,
+            ],
         )
 
         save_preset_btn.click(
-            fn=_save_preset_file,
-            inputs=[prompts_dir_input, save_preset_name_input, system_prompt_input],
-            outputs=[presets_state, preset_dropdown, camera_guide_markdown, status_box],
+            fn=on_save_preset,
+            inputs=[
+                save_preset_name_input,
+                save_preset_file_input,
+                save_preset_kind_input,
+                system_prompt_input,
+            ],
+            outputs=[
+                presets_state,
+                preset_dropdown,
+                save_preset_file_input,
+                guide_linked_preset_dropdown,
+                status_box,
+            ],
         )
 
-        reload_prompts_btn.click(
-            fn=_reload_prompts_dir,
-            inputs=[prompts_dir_input, preset_dropdown],
+        delete_preset_btn.click(
+            fn=on_delete_preset,
+            inputs=[preset_dropdown, presets_state],
             outputs=[
                 presets_state,
                 preset_dropdown,
                 system_prompt_input,
                 save_preset_name_input,
-                camera_guide_markdown,
+                save_preset_file_input,
+                save_preset_kind_input,
+                guide_linked_preset_dropdown,
                 status_box,
+            ],
+        )
+
+        # Camera & Reference Guides events
+        guide_dropdown.change(
+            fn=_on_guide_select,
+            inputs=[guide_dropdown, guides_state],
+            outputs=[
+                camera_guide_markdown,
+                guide_name_input,
+                guide_linked_preset_dropdown,
+                guide_file_input,
+                guide_editor_input,
+            ],
+        )
+
+        guide_upload.change(
+            fn=_on_upload_guide,
+            inputs=[guide_upload],
+            outputs=[
+                camera_guide_markdown,
+                guide_editor_input,
+                guide_name_input,
+                guide_file_input,
+                guide_status,
+            ],
+        )
+
+        save_guide_btn.click(
+            fn=on_save_guide,
+            inputs=[
+                guide_name_input,
+                guide_linked_preset_dropdown,
+                guide_file_input,
+                guide_editor_input,
+            ],
+            outputs=[
+                guides_state,
+                guide_dropdown,
+                guide_file_input,
+                camera_guide_markdown,
+                guide_status,
+            ],
+        )
+
+        delete_guide_btn.click(
+            fn=on_delete_guide,
+            inputs=[guide_dropdown, guides_state],
+            outputs=[
+                guides_state,
+                guide_dropdown,
+                camera_guide_markdown,
+                guide_name_input,
+                guide_linked_preset_dropdown,
+                guide_file_input,
+                guide_editor_input,
+                guide_status,
             ],
         )
 
         custom_prompt_upload.change(
             fn=_upload_custom_system_prompt,
             inputs=[custom_prompt_upload],
-            outputs=[system_prompt_input, save_preset_name_input, status_box],
+            outputs=[
+                system_prompt_input,
+                save_preset_name_input,
+                save_preset_file_input,
+                save_preset_kind_input,
+                status_box,
+            ],
         )
 
         refresh_models_btn.click(
