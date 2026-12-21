@@ -1,13 +1,12 @@
-
+import httpx
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
 from langsmith import traceable
 from pydantic import BaseModel, Field
 
 from .config.config import (
-    get_lmstudio_api_key,
-    get_lmstudio_base_url,
-    get_lmstudio_model,
+    get_openai_api_key,
+    get_openai_model,
 )
 
 
@@ -32,11 +31,13 @@ class SmartBot:
         temperature: float = 0.3,
     ):
         self.model = ChatOpenAI(
-            base_url=base_url or get_lmstudio_base_url(),   # resolved per instantiation,
-            api_key=api_key or get_lmstudio_api_key(),      # picks up current env values
-            model=model_name or get_lmstudio_model(),
+            api_key=api_key or get_openai_api_key(),      # picks up current env values
+            model=model_name or get_openai_model(),
             temperature=temperature,
+            http_client=httpx.Client(verify=False),
+            http_async_client=httpx.AsyncClient(verify=False),
         ).with_structured_output(QAResponse)
+
 
         self.prompt = ChatPromptTemplate.from_messages(
             [
@@ -58,7 +59,7 @@ class SmartBot:
         )
 
         self.chain= self.prompt | self.model
-    @traceable(name="ask question",run_type="chain")
+    @traceable(name="ask_question",run_type="chain")
     def ask(self,question: str) -> QAResponse:
         try:
             resp = self.chain.invoke({"question":question})
@@ -74,3 +75,14 @@ class SmartBot:
                 follow_up_questions=["Could you please try again later"],
                 sources_needed=True
             )
+    @traceable(name="ask_batch",run_type="chain")
+    def ask_batch(self, questions: list[str]) -> list[QAResponse]:
+        """Ask a batch of questions and return their responses."""
+        inputs = [{"question": q} for q in questions]
+        responses = self.chain.batch(inputs)
+        result: list[QAResponse] = []
+        for resp in responses:
+            if not isinstance(resp, QAResponse):
+                raise TypeError(f"Unexpected response type: {type(resp).__name__}")
+            result.append(resp)
+        return result
